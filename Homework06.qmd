@@ -1,0 +1,267 @@
+---
+title: "ECON426: Limited Dependent Variables - Logit and Probit Models"
+format:
+  docx:
+    toc: false
+    number-sections: false
+---
+
+# Introduction
+
+In this assignment you will analyze binary outcome data using the Linear Probability Model (LPM), probit, and logit models. You will learn to interpret coefficients as odds ratios and marginal effects, and evaluate model fit using pseudo-R-squared and ROC curves.
+
+We will use the `mroz` dataset, which contains data on married women's labor force participation. The data is available in the `data/` folder. The binary outcome variable `lfp` equals 1 if the woman participates in the labor force and 0 otherwise.
+
+The topics you will cover are:
+
+1. Data Loading and Exploration
+2. Linear Probability Model
+3. Probit and Logit Estimation
+4. Odds Ratios Interpretation
+5. Marginal Effects
+6. Model Fit and ROC Curves
+7. Classification and Prediction
+
+# 1. Data Loading and Exploration
+
+**Objective:**
+Load the mroz dataset and explore the binary outcome variable.
+
+**Instructions:**
+1. Load required packages using pacman.
+2. Load the mroz dataset and examine its structure.
+3. Calculate the proportion of women who participate in the labor force.
+4. Create summary statistics for key variables by labor force status.
+
+**Code:**
+
+```{r}
+# Step 1: Load required packages
+if(!require("pacman")) install.packages("pacman")
+pacman::p_load(tidyverse, jtools, margins, pROC, broom, knitr)
+
+# Step 2: Load the mroz dataset from local data folder
+mroz <- read.csv("data/mroz.csv")
+
+# Step 3: Examine the structure
+glimpse(mroz)
+
+# Step 4: Calculate participation rate
+mean(mroz$lfp)
+```
+
+**Question:** What percentage of women in the sample participate in the labor force? Create a table showing mean education, experience, and number of young children for participants vs non-participants.
+
+# 2. Linear Probability Model
+
+**Objective:**
+Estimate a Linear Probability Model as a baseline for comparison.
+
+**Instructions:**
+1. Estimate an OLS regression with lfp as the dependent variable.
+2. Use educ, exper, exper-squared, age, kidsl6, and faminc as predictors.
+3. Interpret the coefficients as changes in probability.
+4. Identify problems with the LPM approach.
+
+**Code:**
+
+```{r}
+# Estimate Linear Probability Model
+lpm <- lm(lfp ~ educ + exper + I(exper^2) + age + kidsl6 + faminc,
+          data = mroz)
+summ(lpm, digits = 4)
+```
+
+**Question:** Interpret the coefficient on `kidsl6`. What does it mean in terms of labor force participation probability?
+
+**Checking LPM Problems:**
+
+```{r}
+# Check for predictions outside [0,1]
+mroz$lpm_pred <- predict(lpm)
+summary(mroz$lpm_pred)
+
+# Count predictions outside [0,1]
+sum(mroz$lpm_pred < 0 | mroz$lpm_pred > 1, na.rm = TRUE)
+```
+
+**Question:** How many observations have predicted probabilities outside the [0,1] range? Why is this a problem?
+
+# 3. Probit and Logit Estimation
+
+**Objective:**
+Estimate probit and logit models using maximum likelihood estimation.
+
+**Instructions:**
+1. Use `glm()` with `family = binomial` to estimate probit and logit models.
+2. Compare the coefficient estimates between the two models.
+3. Note that coefficients are not directly comparable to LPM.
+
+**Code:**
+
+```{r}
+# Probit model
+probit <- glm(lfp ~ educ + exper + I(exper^2) + age + kidsl6 + faminc,
+              data = mroz, family = binomial(link = "probit"))
+
+# Logit model
+logit <- glm(lfp ~ educ + exper + I(exper^2) + age + kidsl6 + faminc,
+             data = mroz, family = binomial(link = "logit"))
+
+# Compare models
+export_summs(probit, logit,
+             model.names = c("Probit", "Logit"),
+             digits = 4)
+```
+
+**Question:** Do the probit and logit models give similar signs and significance patterns? Why can't we directly compare these coefficients to the LPM coefficients?
+
+# 4. Odds Ratios Interpretation (Logit)
+
+**Objective:**
+Interpret logit coefficients using odds ratios.
+
+**Instructions:**
+1. Calculate odds ratios by exponentiating the logit coefficients.
+2. Interpret each odds ratio in terms of multiplicative change in odds.
+3. Calculate confidence intervals for the odds ratios.
+
+**Code:**
+
+```{r}
+# Calculate odds ratios
+odds_ratios <- exp(coef(logit))
+print(round(odds_ratios, 3))
+
+# Odds ratios with confidence intervals
+exp(confint(logit))
+```
+
+**Explanation:**
+An odds ratio of 1.22 for education means that each additional year of education multiplies the odds of labor force participation by 1.22 (a 22% increase in odds).
+
+**Question:** Interpret the odds ratio for `kidsl6`. How does having one additional young child affect the odds of labor force participation?
+
+# 5. Marginal Effects
+
+**Objective:**
+Calculate and interpret marginal effects, which are directly comparable to LPM coefficients.
+
+**Instructions:**
+1. Calculate Average Marginal Effects (AME) using the margins package.
+2. Calculate Marginal Effects at the Mean (MEM).
+3. Compare marginal effects to LPM coefficients.
+
+**Code:**
+
+```{r}
+# Average Marginal Effects
+ame <- margins(probit)
+summary(ame)
+
+# Compare AME to LPM coefficients
+ame_summary <- summary(ame)
+tibble(
+  Variable = ame_summary$factor,
+  LPM = coef(lpm)[ame_summary$factor],
+  Probit_AME = ame_summary$AME
+) %>%
+  mutate(across(where(is.numeric), ~round(., 4))) %>%
+  kable()
+```
+
+**Question:** How do the average marginal effects compare to the LPM coefficients? Which variables show the largest differences?
+
+# 6. Model Fit and ROC Curves
+
+**Objective:**
+Evaluate model fit using pseudo-R-squared and ROC analysis.
+
+**Instructions:**
+1. Calculate McFadden's pseudo-R-squared.
+2. Generate predicted probabilities.
+3. Create and interpret the ROC curve.
+4. Calculate the Area Under the Curve (AUC).
+
+**Code:**
+
+```{r}
+# Pseudo R-squared
+pseudo_r2 <- with(summary(logit), 1 - deviance/null.deviance)
+cat("McFadden's Pseudo R-squared:", round(pseudo_r2, 4), "\n")
+
+# Predicted probabilities
+mroz$prob_logit <- predict(logit, type = "response")
+
+# ROC curve
+roc_obj <- roc(mroz$lfp, mroz$prob_logit)
+plot(roc_obj, main = "ROC Curve - Logit Model")
+
+# AUC
+auc_value <- auc(roc_obj)
+cat("AUC:", round(auc_value, 4), "\n")
+```
+
+**Explanation:**
+- AUC = 0.5 means the model is no better than random guessing
+- AUC = 1.0 means perfect prediction
+- AUC > 0.7 is generally considered acceptable discrimination
+
+**Question:** What does the AUC value tell you about the predictive ability of your model?
+
+# 7. Classification and Prediction
+
+**Objective:**
+Create predictions and evaluate classification accuracy.
+
+**Instructions:**
+1. Classify observations using a threshold of 0.5.
+2. Create a confusion matrix.
+3. Calculate accuracy, sensitivity, and specificity.
+4. Experiment with different thresholds.
+
+**Code:**
+
+```{r}
+# Classify at threshold = 0.5
+mroz$pred_class <- ifelse(mroz$prob_logit > 0.5, 1, 0)
+
+# Confusion matrix
+conf_matrix <- table(Predicted = mroz$pred_class, Actual = mroz$lfp)
+addmargins(conf_matrix)
+
+# Calculate metrics
+accuracy <- mean(mroz$pred_class == mroz$lfp, na.rm = TRUE)
+sensitivity <- conf_matrix[2,2] / sum(conf_matrix[,2])  # True positive rate
+specificity <- conf_matrix[1,1] / sum(conf_matrix[,1])  # True negative rate
+
+cat("Accuracy:", round(accuracy, 4), "\n")
+cat("Sensitivity:", round(sensitivity, 4), "\n")
+cat("Specificity:", round(specificity, 4), "\n")
+```
+
+**Question:** Try thresholds of 0.3 and 0.7 in addition to 0.5. How do accuracy, sensitivity, and specificity change? What threshold would you recommend and why?
+
+# Summary Questions
+
+Answer the following questions in complete sentences:
+
+1. **Model Comparison:** Which model (LPM, probit, or logit) would you recommend for this application? Justify your choice.
+
+2. **Key Findings:** What are the most important determinants of women's labor force participation based on your analysis?
+
+3. **Interpretation:** A policy maker asks: "By how much does having a young child reduce the probability that a woman works?" Provide an answer using your preferred model and explain how you arrived at this number.
+
+4. **Prediction:** If a woman has 14 years of education, 10 years of experience, is 35 years old, has 1 young child, and has non-wife income of $20,000, what is her predicted probability of labor force participation? Use your logit model to calculate this.
+
+```{r}
+# Calculate prediction for specified individual
+new_obs <- data.frame(
+  educ = 14,
+  exper = 10,
+  age = 35,
+  kidsl6 = 1,
+  faminc = 20
+)
+predict(logit, newdata = new_obs, type = "response")
+```
